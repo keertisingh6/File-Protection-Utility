@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import os
 import sys
 import tempfile
+from getpass import getpass
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from getpass import getpass
 
 SALT_SIZE = 16
-ITERATIONS = 600_000
+PBKDF2_ITERATIONS = 600_000
 KEY_LENGTH = 32
 
 
@@ -27,9 +28,8 @@ def derive_key(password: str, salt: bytes) -> bytes:
         algorithm=hashes.SHA256(),
         length=KEY_LENGTH,
         salt=salt,
-        iterations=ITERATIONS,
+        iterations=PBKDF2_ITERATIONS,
     )
-    import base64
     return base64.urlsafe_b64encode(kdf.derive(password.encode("utf-8")))
 
 
@@ -48,32 +48,40 @@ def _write_atomically(destination: Path, data: bytes) -> None:
     if destination.exists():
         raise FileExistsError(f"Output already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temp_name = None
+    temp_path = None
+    created_destination = False
+
     try:
         with tempfile.NamedTemporaryFile(
-            mode="wb", dir=destination.parent, prefix=f".{destination.name}.",
-            suffix=".tmp", delete=False
+            mode="wb",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
         ) as temp:
-            temp_name = temp.name
+            temp_path = Path(temp.name)
             temp.write(data)
             temp.flush()
             os.fsync(temp.fileno())
-        # 'xb' ensures we never overwrite a file created during processing.
-        with open(destination, "xb") as output, open(temp_name, "rb") as source:
-            while chunk := source.read(1024 * 1024):
-                output.write(chunk)
+
+        # Exclusive creation prevents overwriting an existing output file.
+        with destination.open("xb") as output:
+            created_destination = True
+            with temp_path.open("rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    output.write(chunk)
     except Exception:
-        if destination.exists() and temp_name is not None:
-            # If a write failed after creating destination, remove the incomplete file.
+        # Remove only a destination file that this operation successfully created.
+        if created_destination:
             try:
                 destination.unlink()
             except OSError:
                 pass
         raise
     finally:
-        if temp_name is not None:
+        if temp_path is not None:
             try:
-                os.unlink(temp_name)
+                temp_path.unlink()
             except FileNotFoundError:
                 pass
 
@@ -103,10 +111,7 @@ def decrypt_file(source: Path, destination: Path, password: str) -> None:
     salt, token = encrypted[:SALT_SIZE], encrypted[SALT_SIZE:]
     key = derive_key(password, salt)
     # Authentication/decryption completes before the destination is written.
-    try:
-        plaintext = Fernet(key).decrypt(token)
-    except InvalidToken as exc:
-        raise InvalidToken("Wrong password or encrypted file has been modified.") from exc
+    plaintext = Fernet(key).decrypt(token)
     _write_atomically(destination, plaintext)
 
 
@@ -141,7 +146,11 @@ def main() -> int:
     try:
         decrypt_file(args.input, args.output, password)
     except InvalidToken:
-        print("Decryption failed: wrong password or file authentication failed. No output was created.", file=sys.stderr)
+        print(
+            "Decryption failed: wrong password or file authentication failed. "
+            "No output was created.",
+            file=sys.stderr,
+        )
         return 1
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
