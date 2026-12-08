@@ -1,11 +1,31 @@
 import hashlib
+import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 from cryptography.fernet import InvalidToken
 
 from file_protection import decrypt_file, encrypt_file
+
+
+def make_sample_png() -> bytes:
+    """Create a valid 1x1 RGB PNG without requiring an image dependency."""
+    def chunk(chunk_type: bytes, data: bytes) -> bytes:
+        payload = chunk_type + data
+        checksum = zlib.crc32(payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + payload + struct.pack(">I", checksum)
+
+    signature = b"\x89PNG\r\n\x1a\n"
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    image_data = zlib.compress(b"\x00\xff\x00\x00")
+    return (
+        signature
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", image_data)
+        + chunk(b"IEND", b"")
+    )
 
 
 class FileProtectionTests(unittest.TestCase):
@@ -38,14 +58,8 @@ class FileProtectionTests(unittest.TestCase):
             b"File Protection Utility sample text.\nSecond line.\n",
         )
 
-    def test_image_file_round_trip_and_hash(self):
-        # Small PNG byte sample; image decoding is not needed for file encryption.
-        png_bytes = bytes.fromhex(
-            "89504e470d0a1a0a0000000d494844520000000100000001"
-            "08060000001f15c4890000000b49444154789c636000020000"
-            "050001a5f645400000000049454e44ae426082"
-        )
-        self.assert_round_trip("sample.png", png_bytes)
+    def test_valid_png_image_round_trip_and_hash(self):
+        self.assert_round_trip("sample.png", make_sample_png())
 
     def test_wrong_password_does_not_create_output(self):
         original = self.root / "private.txt"
