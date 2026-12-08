@@ -108,6 +108,17 @@ Get-FileHash .\sample-restored.txt -Algorithm SHA256
 The two SHA-256 values should be identical. Repeat with an image file, for example
 `sample.png` and `sample-restored.png`.
 
+The automated tests use fixed sample text and a generated 1x1 PNG. Their expected
+original/restored SHA-256 comparisons are:
+
+| Test file | Original SHA-256 | Restored SHA-256 |
+|---|---|---|
+| `sample.txt` | `f97775adf141845356b39c6337c63020d7e2c751ff410a60f39026f9e2eb5eb8` | `f97775adf141845356b39c6337c63020d7e2c751ff410a60f39026f9e2eb5eb8` |
+| `sample.png` | `b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640` | `b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640` |
+
+The test suite calculates both digests after decryption and asserts that the hashes
+and file bytes match.
+
 No private or personal files are included in this repository. Use your own test files
 locally; do not commit sensitive originals or decrypted copies.
 
